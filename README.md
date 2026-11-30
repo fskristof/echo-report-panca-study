@@ -45,6 +45,9 @@ place picker and no "Hol dolgozol ma?" question. Elbocsátás has no fixed day, 
   and the lelet keep the main program's rounding (EF 55 %). Exams saved before 2026-11-09 get these values in the
   export too (calculated from their typed numbers).
 - **Exportálás (Excel)**: every exam in one table, one row per exam, every value (calculated ones too) as a column.
+  A window first asks what goes in, with tick boxes: which visits (rows) and which data (columns, grouped as on the
+  form, a whole group or field by field). TAJ, name, visit and exam date are always in it. The choice is remembered on
+  that computer; a field that appears later is ticked by default.
 
 ## Two computers: what protects you
 

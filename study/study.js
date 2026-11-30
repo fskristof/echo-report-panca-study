@@ -1106,6 +1106,10 @@
   }
 
   /* ---------------- Export: one row per exam, for Excel ---------------- */
+  // First a window with tick boxes: which visits (rows) and which data (columns) go into the table. TAJ, name, visit
+  // and exam date are always in it. The choice is remembered on this computer (what was left out), so a field that
+  // appears later is ticked by default.
+  const EXPORT_PREF = "panca-export";
   async function exportCsv() {
     if (!(await ensureRepo())) return;
     let patients, meta;
@@ -1131,16 +1135,34 @@
       const label = labelCount[f.label] > 1 ? `${f.section}: ${f.label}` : f.label;
       return `${label}${f.unit ? ` (${f.unit})` : ""} [${k}]`;
     };
-    const header = ["TAJ", "Név", "Vizit", "Vizsgálat dátuma", "Utolsó mentés", "Mentette", "Revízió", "Fájl", "Megjegyzés",
-                    "Vizsgálati megjegyzés",
-                    ...keys.map(colName), ...[...textKeys].map((k) => `Szöveg: ${k}`), "Egyéb"];
+    // every possible column, in the table's order: id, group (in the window), name in the window, header, value
+    const FIXED = [["TAJ", (p) => tajShown(p.taj)], ["Név", (p, e) => (e.patient && e.patient.name) || p.name],
+                   ["Vizit", (p, e) => visitLabel(e.visit)], ["Vizsgálat dátuma", (p, e) => e.exam_date || ""]];
+    const ADMIN = "A vizsgálat adatai", TEXTS = "Szövegek";
+    const cols = [
+      ["Utolsó mentés", (p, e) => shownTime(e.updated_at)], ["Mentette", (p, e) => e.updated_by || ""],
+      ["Revízió", (p, e) => String(e.revision || "")], ["Fájl", (p, e) => e.file],
+      ["Megjegyzés", (p, e, note) => note], ["Vizsgálati megjegyzés", (p, e) => e.study_note || ""],
+    ].map(([h, get]) => ({ id: "m:" + h, group: ADMIN, name: h, header: h, get }));
+    for (const k of keys) {
+      const f = meta.byKey[k];
+      cols.push({ id: "v:" + k, group: f ? f.section : "Egyéb mezők", name: f ? f.label + (f.unit ? ` (${f.unit})` : "") : k,
+                  header: colName(k), get: (p, e, note, v) => v[k] || "" });
+    }
+    for (const k of textKeys) cols.push({ id: "t:" + k, group: TEXTS, name: k, header: `Szöveg: ${k}`,
+                                          get: (p, e) => (e.texts || {})[k] || "" });
+    cols.push({ id: "m:Egyéb", group: TEXTS, name: "Egyéb", header: "Egyéb", get: (p, e) => e.egyeb || "" });
+
+    const choice = await askExportChoice(exams, cols);
+    if (!choice) return;
+    const chosen = cols.filter((c) => choice.cols.has(c.id));
+    const rows = exams.filter(([, e]) => choice.visits.has(e.visit || ""));
+    const header = [...FIXED.map(([h]) => h), ...chosen.map((c) => c.header)];
     const lines = [header];
-    exams.sort((a, b) => (a[0].name || "").localeCompare(b[0].name || "", "hu") || (a[1].exam_date || "").localeCompare(b[1].exam_date || ""));
-    for (const [p, e, note] of exams) {
+    rows.sort((a, b) => (a[0].name || "").localeCompare(b[0].name || "", "hu") || (a[1].exam_date || "").localeCompare(b[1].exam_date || ""));
+    for (const [p, e, note] of rows) {
       const v = studyValues(e);                    // EF, EDV, ESV, SV, strain: to 2 decimals
-      lines.push([tajShown(p.taj), (e.patient && e.patient.name) || p.name, visitLabel(e.visit), e.exam_date || "", shownTime(e.updated_at),
-                  e.updated_by || "", String(e.revision || ""), e.file, note, e.study_note || "",
-                  ...keys.map((k) => v[k] || ""), ...[...textKeys].map((k) => (e.texts || {})[k] || ""), e.egyeb || ""]);
+      lines.push([...FIXED.map(([, get]) => get(p, e)), ...chosen.map((c) => c.get(p, e, note, v))]);
     }
     const cell = (s) => { s = String(s == null ? "" : s); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     // UTF-8 with BOM and ";" between columns: a Hungarian Excel opens it with accents and decimal commas right
@@ -1150,7 +1172,97 @@
     a.download = `panca_echo_export_${localDate()}.csv`;
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast(`Exportálva: ${exams.length} vizsgálat, ${patients.length} beteg`);
+    toast(`Exportálva: ${rows.length} vizsgálat, ${new Set(rows.map(([p]) => p.taj)).size} beteg, ${chosen.length + FIXED.length} oszlop`);
+  }
+  // resolves { visits: Set of visit ids, cols: Set of column ids }, or null on Mégse
+  function askExportChoice(exams, cols) {
+    let pref = {};
+    try { pref = JSON.parse(localStorage.getItem(EXPORT_PREF) || "{}") || {}; } catch (e) { pref = {}; }
+    const offVisits = new Set(pref.offVisits || []), offCols = new Set(pref.offCols || []);
+    const check = (on, text, extra) => {
+      const l = el("label", "ex-check"), i = el("input");
+      i.type = "checkbox"; i.checked = on;
+      l.append(i, el("span", "", text));
+      if (extra) l.append(el("span", "ex-count", extra));
+      return [l, i];
+    };
+    return new Promise((resolve) => {
+      const card = $("dlg-card");
+      card.classList.add("wide");
+      card.replaceChildren(el("div", "dlg-title", "Exportálás (Excel)"),
+        el("div", "dlg-sub", "Jelöld be, mi kerüljön a táblázatba. A TAJ, a név, a vizit és a vizsgálat dátuma mindig benne van."));
+
+      // visits: which exams (rows)
+      const visitCount = {};
+      for (const [, e] of exams) visitCount[e.visit || ""] = (visitCount[e.visit || ""] || 0) + 1;
+      const visitIds = [...VISITS.map((v) => v.id).filter((id) => visitCount[id]),
+                        ...Object.keys(visitCount).filter((id) => !VISITS.some((v) => v.id === id))];
+      const visitBoxes = [];
+      const vrow = el("div", "ex-visits");
+      for (const id of visitIds) {
+        const [l, i] = check(!offVisits.has(id), visitLabel(id) || "(nincs vizit)", String(visitCount[id]));
+        i.dataset.id = id; visitBoxes.push(i); vrow.append(l);
+      }
+
+      // data: which columns, grouped as on the form
+      const groups = [];
+      for (const c of cols) {
+        let g = groups.find((x) => x.name === c.group);
+        if (!g) groups.push(g = { name: c.group, cols: [] });
+        g.cols.push(c);
+      }
+      const colBoxes = [];
+      const glist = el("div", "ex-groups");
+      for (const g of groups) {
+        const box = el("div", "ex-group"), head = el("div", "ex-ghead"), items = el("div", "ex-items hidden");
+        const [gl, gi] = check(false, g.name);
+        const count = el("span", "ex-count");
+        const mine = [];
+        for (const c of g.cols) {
+          const [l, i] = check(!offCols.has(c.id), c.name);
+          i.dataset.id = c.id; mine.push(i); colBoxes.push(i); items.append(l);
+          i.addEventListener("change", () => sync());
+        }
+        const sync = () => {
+          const n = mine.filter((i) => i.checked).length;
+          gi.checked = n === mine.length; gi.indeterminate = n > 0 && n < mine.length;
+          count.textContent = `${n} / ${mine.length}`;
+        };
+        g.sync = sync;
+        gi.addEventListener("change", () => { mine.forEach((i) => { i.checked = gi.checked; }); sync(); });
+        const fold = button("Mezők", "link ex-fold", () => {
+          const open = items.classList.toggle("hidden") === false;
+          fold.classList.toggle("open", open);
+        });
+        head.append(gl, count, fold);
+        box.append(head, items);
+        glist.append(box);
+        sync();
+      }
+
+      const all = (on) => () => { colBoxes.forEach((i) => { i.checked = on; }); groups.forEach((g) => g.sync()); };
+      const dhead = el("div", "ex-h");
+      dhead.append(el("span", "", "Adatok (oszlopok)"), button("Mind", "link", all(true)), button("Egyik sem", "link", all(false)));
+
+      const err = el("div", "dlg-error");
+      const ok = el("button", "primary", "Exportálás"), cancel = el("button", "", "Mégse");
+      const row = el("div", "dlg-buttons ex-foot"); row.append(cancel, ok);
+      card.append(el("div", "ex-h", "Vizitek (sorok)"), vrow, dhead, glist, err, row);
+
+      cancel.addEventListener("click", () => closeDlg(null));
+      ok.addEventListener("click", () => {
+        const visits = new Set(visitBoxes.filter((i) => i.checked).map((i) => i.dataset.id));
+        if (!visits.size) { err.textContent = "Jelölj be legalább egy vizitet."; return; }
+        const picked = new Set(colBoxes.filter((i) => i.checked).map((i) => i.dataset.id));
+        // remembered: what was left out (columns not in this export keep their earlier state)
+        for (const i of visitBoxes) { if (i.checked) offVisits.delete(i.dataset.id); else offVisits.add(i.dataset.id); }
+        for (const i of colBoxes) { if (i.checked) offCols.delete(i.dataset.id); else offCols.add(i.dataset.id); }
+        try { localStorage.setItem(EXPORT_PREF, JSON.stringify({ offVisits: [...offVisits], offCols: [...offCols] })); } catch (e) {}
+        closeDlg({ visits, cols: picked });
+      });
+      dlgAnswer = (answer) => { card.classList.remove("wide"); resolve(answer && answer.visits ? answer : null); };
+      openDlg(); ok.focus();
+    });
   }
 
   /* ---------------- Little things ---------------- */

@@ -97,6 +97,26 @@ html.study #place, html.study select.place-sync, html.study #place-ask { display
 .dlg-card .hint.warn { color: var(--orange-text); }
 .dlg-card .dlg-buttons button.danger { color: var(--red); }
 
+/* ---------- Export window: tick what goes into the table (study.js askExportChoice) ---------- */
+.dlg-card .ex-h { display: flex; align-items: center; gap: 8px; font-size: .8125rem; font-weight: 600; margin: 14px 0 6px; }
+.dlg-card .ex-h span { margin-right: auto; }
+.dlg-card label.ex-check { display: inline-flex; align-items: center; gap: 7px; margin: 0; font-size: .875rem; color: var(--text);
+                           cursor: pointer; }
+.dlg-card label.ex-check input { width: 16px; height: 16px; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }
+.dlg-card .ex-count { font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ex-visits { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.ex-visits .ex-count::before { content: "("; } .ex-visits .ex-count::after { content: ")"; }
+.ex-groups { border-top: 1px solid var(--sep); }
+.ex-group { border-bottom: 1px solid var(--sep); }
+.ex-ghead { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.ex-ghead label.ex-check { font-weight: 600; }
+.ex-ghead .ex-fold { margin-left: auto; font-size: .75rem; }
+.ex-ghead .ex-fold::after { content: " ▸"; } .ex-ghead .ex-fold.open::after { content: " ▾"; }
+.ex-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 5px 14px; padding: 2px 0 10px 23px; }
+.ex-items label.ex-check { font-size: .8125rem; align-items: flex-start; }
+.ex-items label.ex-check input { margin-top: 1px; }
+.dlg-card .ex-foot { position: sticky; bottom: -22px; margin: 6px -26px -22px; padding: 12px 26px 22px; background: var(--card); }
+
 /* ---------- Előzmény (side panel) ---------- */
 .hist-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .hist-tabs button.on { background: var(--accent); color: #fff; }
