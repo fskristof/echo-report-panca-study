@@ -542,7 +542,8 @@
         if (!name.value.trim()) { err.textContent = "Add meg a beteg nevét."; name.focus(); return; }
         if (d.length !== 9) { err.textContent = "A TAJ 9 számjegy."; taj.focus(); return; }
         if (!tajChecksumOk(d) && !badChecksumOk) {
-          err.textContent = "A TAJ ellenőrző számjegye nem stimmel: elírás? Ha biztosan így helyes, kattints újra.";
+          err.textContent = "A TAJ 9 számjegyű, de az utolsó (ellenőrző) számjegy nem egyezik a többivel. Elírás? " +
+                            "Ha a TAJ kártya szerint így helyes, kattints újra.";
           badChecksumOk = true; taj.focus(); return;
         }
         if (!visit.value) { err.textContent = "Válaszd ki a vizitet."; visit.focus(); return; }
