@@ -273,11 +273,11 @@
   /* ---------------- The exam that is open now ---------------- */
   // taj/file: where it is saved (file null = not saved yet); revision: the file's revision when opened / last saved
   const cur = { taj: "", file: null, revision: 0, visit: "", date: localDate(), created_at: "", created_by: "",
-                updated_at: "", updated_by: "", lock: null, note: "" };
+                updated_at: "", updated_by: "", lock: null, note: "", excluded: false, exclReason: "" };
   function resetCur() {
     releaseLock();
     Object.assign(cur, { taj: "", file: null, revision: 0, visit: "", date: localDate(), created_at: "", created_by: "",
-                         updated_at: "", updated_by: "", lock: null, note: "" });
+                         updated_at: "", updated_by: "", lock: null, note: "", excluded: false, exclReason: "" });
   }
   async function writeLock(taj, file) {
     try {
@@ -310,7 +310,7 @@
 
   // the visit and date count as changes too
   const pageSnapshot = snapshot;
-  snapshot = function () { return pageSnapshot() + "|" + cur.visit + "|" + cur.date + "|" + cur.note; };
+  snapshot = function () { return pageSnapshot() + "|" + cur.visit + "|" + cur.date + "|" + cur.note + "|" + cur.excluded + "|" + cur.exclReason; };
 
   const pageRefreshSave = refreshSaveButton;
   refreshSaveButton = function () {
@@ -403,8 +403,19 @@
     lab.htmlFor = ta.id = "study-note-text";
     const fit = () => { ta.style.height = ""; if (ta.scrollHeight > ta.clientHeight) ta.style.height = ta.scrollHeight + 2 + "px"; };
     ta.addEventListener("input", () => { cur.note = ta.value; fit(); refreshSaveButton(); });
-    box.append(lab, ta);
+    // Kizárva (2026-11-30): this exam is left out of the export and of the post-processing count (e.g. not evaluable)
+    const ex = el("div", "study-excl"), exl = el("label", "ex-check"), exi = el("input"), why = el("input");
+    exi.type = "checkbox"; exi.checked = cur.excluded; exi.name = "echo-study-excluded";
+    exl.append(exi, el("span", "", "Kizárva"), el("span", "excl-sub", " · nem kerül az exportba és a postprocessing számlálásába"));
+    why.type = "text"; why.name = "echo-study-excluded-reason"; why.value = cur.exclReason; why.spellcheck = false;
+    why.placeholder = "Ok, pl. nem értékelhető ablak";
+    const show = () => { why.classList.toggle("hidden", !exi.checked); box.classList.toggle("excluded", exi.checked); };
+    exi.addEventListener("change", () => { cur.excluded = exi.checked; show(); refreshSaveButton(); if (exi.checked) why.focus(); });
+    why.addEventListener("input", () => { cur.exclReason = why.value; refreshSaveButton(); });
+    ex.append(exl, why);
+    box.append(lab, ta, ex);
     card.append(box);
+    show();
     setTimeout(fit);
   }
 
@@ -652,6 +663,8 @@
       all_values: allValues(),
       precise_values: preciseValues(b.values),     // EF, EDV, ESV, SV, strain to 2 decimals (study data only)
       study_note: cur.note.trim(),                 // Vizsgálati megjegyzés: never in the report
+      excluded: cur.excluded,                      // Kizárva: left out of the export and the post-processing count
+      excluded_reason: cur.excluded ? cur.exclReason.trim() : "",
       report_text: $("report").textContent,
       revision: (baseRevision || 0) + 1,
       created_at: created.at || nowIso, created_by: created.by || pcName(),
@@ -740,7 +753,7 @@
     Object.assign(cur, { taj, file, revision: exam.revision || 0, visit: exam.visit || "", date: exam.exam_date || localDate(),
                          created_at: exam.created_at || "", created_by: exam.created_by || "",
                          updated_at: exam.updated_at || "", updated_by: exam.updated_by || "",
-                         note: exam.study_note || "" });
+                         note: exam.study_note || "", excluded: !!exam.excluded, exclReason: exam.excluded_reason || "" });
     updateCache(p);
     showResult({ form: out, report: out.report, transcript: "", full_transcript: "", pauses: [], timing: {}, manual: true });
     restoreValves(exam.values || {});
@@ -770,7 +783,7 @@
 
   /* ---------------- The patient browser on the home page ---------------- */
   let histValuesOpen = false;                       // Előzmény: the "Mért értékek" fold, closed by default
-  const browser = { open: new Set(), closed: new Set(), query: "", timer: null,   // closed: closed by hand during a search
+  const browser = { open: new Set(), closed: new Set(), query: "", ppFilter: "all", timer: null,   // closed: closed by hand during a search
                     scanGen: 0, scanning: false };                                  // the folder read now running
   function ensureBrowser() {
     if ($("study-card")) return;
@@ -914,9 +927,37 @@
     folder.append("Mappa: ", el("b", "", TEST ? "teszt (böngészőn belüli)" : repo.dir.name), " · Gép: ", el("b", "", pcName() || "—"),
       button("Gépnév", "link", async () => { await askPcName(); drawBrowser(false); }),
       TEST ? "" : button("Mappa váltása", "link", async () => { if (await chooseFolder()) drawBrowser(true); }));
+    // the post-processing line: badge colours on / off, the legend, what counts as complete
+    const ppline = el("div", "sb-folder sb-ppline");
+    const sw = el("label", "pp-switch"), swi = el("input");
+    swi.type = "checkbox"; swi.checked = ppColorsOn();
+    sw.append(swi, el("span", "", "Vizit jelek: postprocessing szerint"));
+    const legend = el("span", "pp-legend");
+    legend.append(el("span", "chip done", "kész"), el("span", "chip done pp-miss", "hiányos"), el("span", "chip excl", "kizárva"));
+    legend.classList.toggle("hidden", !swi.checked);
+    swi.addEventListener("change", () => {
+      try { localStorage.setItem(PP_COLORS, swi.checked ? "1" : "0"); } catch (e) {}
+      legend.classList.toggle("hidden", !swi.checked);
+      drawList();
+    });
+    // which patients the list shows: all, only those whose exams are all done, only those with an unfinished exam
+    const seg = el("span", "pp-seg");
+    seg.append(el("span", "pp-seg-l", "Mutat:"));
+    for (const [mode, text, tip] of [["all", "Mind", "Minden beteg"],
+                                     ["complete", "Kész", "Csak akiknek minden (nem kizárt) vizsgálata kész"],
+                                     ["missing", "Hiányos", "Csak akiknek van hiányos (nem kizárt) vizsgálata"]]) {
+      const b = button(text, browser.ppFilter === mode ? "on" : "", () => {
+        browser.ppFilter = mode;
+        seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+        drawList();
+      }, tip);
+      seg.append(b);
+    }
+    ppline.append(sw, legend, seg, button("Mi számít késznek?", "link", async () => { if (await askPpDef()) drawList(); },
+                                     "Melyik mezőknek kell kitöltve lenniük (LV volumenek és strain, LA strain, RV strain)"));
     const list = el("div");
     list.id = "sb-list";
-    card.replaceChildren(head, folder, list);
+    card.replaceChildren(head, folder, ppline, list);
     if (loading) list.append(el("div", "sb-empty", "Betöltés…"));
     else drawList();
     drawProfile();
@@ -925,7 +966,13 @@
     const list = $("sb-list");
     if (!list) return;
     const q = plain(browser.query.trim()), qd = browser.query.replace(/\D/g, "");
+    const req = ppRequired();
     const rows = (cache.patients || []).filter((p) => {
+      if (browser.ppFilter !== "all") {
+        const counted = p.exams.filter((e) => !exclusion(p, e));
+        const done = counted.filter((e) => ppStatus(e, req).complete).length;
+        if (browser.ppFilter === "complete" ? !(counted.length && done === counted.length) : done === counted.length) return false;
+      }
       if (!q) return true;
       const hay = plain([p.name, ...p.exams.map((e) => shownDay(e.exam_date) + " " + e.exam_date + " " + visitLabel(e.visit))].join(" "));
       return hay.includes(q) || (qd.length >= 3 && p.taj.includes(qd));
@@ -936,7 +983,9 @@
       `OneDrive ütközési másolat ${conflicts.length} betegnél (piros jelzés). Két gép egyszerre mentette ugyanazt a vizsgálatot: ` +
       "nézd meg mindkét változatot az Előzményben, a helyeset nyisd meg és mentsd, a másolatot töröld a OneDrive mappából."));
     if (!rows.length) {
-      list.append(el("div", "sb-empty", (cache.patients || []).length ? "Nincs találat." : "Még nincs beteg a mappában. Új beteg: fent."));
+      list.append(el("div", "sb-empty", !(cache.patients || []).length ? "Még nincs beteg a mappában. Új beteg: fent."
+        : browser.ppFilter === "complete" ? "Nincs olyan beteg, akinek minden vizsgálata kész."
+        : browser.ppFilter === "missing" ? "Nincs hiányos vizsgálat." : "Nincs találat."));
       return;
     }
     for (const p of rows) list.append(patientRow(p, !!q && rows.length <= 3));
@@ -947,11 +996,21 @@
     const chev = el("span", "chev");
     chev.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" ' +
       'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
-    const chips = el("div", "chips");
+    const chips = el("div", "chips"), req = ppRequired(), colors = ppColorsOn();
+    const pexcl = exclusion(p, null);
+    if (pexcl) box.classList.add("excluded");
     for (const v of SCHEDULE) {
       const e = p.exams.find((x) => x.visit === v.id);
-      const c = el("span", "chip" + (e ? " done" : ""), v.label);
-      c.title = e ? `${v.label}: ${shownDay(e.exam_date)}` : `${v.label}: még nincs`;
+      if (!e && colors) continue;                // switch on: only the visits that happened
+      let cls = e ? " done" : "", note = "";
+      if (e && colors) {                         // switch on: green = post-processing done, orange = not yet, struck = out
+        const x = exclusion(p, e), pp = !x && ppStatus(e, req);
+        if (x) { cls = " excl"; note = " · " + exclText(x); }
+        else if (pp.parts.length && !pp.complete) { cls = " done pp-miss"; note = ` · postprocessing hiányzik: ${pp.missing.join(", ")}`; }
+        else if (pp.complete) note = " · postprocessing kész";
+      }
+      const c = el("span", "chip" + cls, v.label);
+      c.title = e ? `${v.label}: ${shownDay(e.exam_date)}${note}` : `${v.label}: még nincs`;
       chips.append(c);
     }
     const extra = p.exams.filter((e) => e.visit === "egyeb").length;
@@ -960,6 +1019,7 @@
     const editing = p.exams.map((e) => activeLock(p, e.file)).filter(Boolean);
     if (editing.length) { const t = el("span", "tag edit", "Szerkesztés: " + editing[0].pc); t.title = "Valaki éppen szerkeszti"; flags.append(t); }
     if (p.conflicts.length) flags.append(el("span", "tag conflict", `Ütközés (${p.conflicts.length})`));
+    if (pexcl) { const t = el("span", "tag excl", "Kizárva"); t.title = exclText(pexcl); flags.append(t); }
     row.append(chev, el("span", "pname", p.name || "(név nélkül)"), el("span", "ptaj", tajShown(p.taj)), chips, flags);
     row.addEventListener("click", () => {
       const open = !box.classList.contains("open");
@@ -978,9 +1038,10 @@
     const wrap = el("div", "sb-exams");
     const table = el("table"), tb = el("tbody");
     const hr = el("tr");
-    for (const h of ["Dátum", "Vizit", "Utolsó mentés", ""]) hr.append(el("th", "", h));
+    for (const h of ["Dátum", "Vizit", "Postprocessing", "Utolsó mentés", ""]) hr.append(el("th", "", h));
     const thead = el("thead"); thead.append(hr);
     table.append(thead, tb);
+    const req = ppRequired();
     for (const e of [...p.exams].reverse()) {
       const tr = el("tr");
       const lock = activeLock(p, e.file);
@@ -989,7 +1050,8 @@
       const acts = el("td", "acts");
       acts.append(button("Előzmény", "", () => openSide({ kind: "history", key: p.taj, id: e.file }), "Megtekintés, szerkesztés nélkül"),
                   button("Megnyitás", "primary", () => openExam(p.taj, e.file), "Megnyitás szerkesztésre"));
-      tr.append(el("td", "", shownDay(e.exam_date)), el("td", "", visitLabel(e.visit)), saved, acts);
+      const pp = el("td"); pp.append(ppChips(e, req, exclusion(p, e)));
+      tr.append(el("td", "", shownDay(e.exam_date)), el("td", "", visitLabel(e.visit)), pp, saved, acts);
       tb.append(tr);
     }
     for (const c of p.conflicts) {
@@ -997,18 +1059,24 @@
       const acts = el("td", "acts");
       if (!c.isPatientFile) acts.append(button("Megtekintés", "", () => openSide({ kind: "history", key: p.taj, id: c.file })));
       tr.append(el("td", "", c.exam_date ? shownDay(c.exam_date) : "—"),
-                el("td", "", c.visit ? visitLabel(c.visit) : "beteg adatai"),
+                el("td", "", c.visit ? visitLabel(c.visit) : "beteg adatai"), el("td"),
                 el("td", "", "OneDrive ütközési másolat: " + c.file), acts);
       tb.append(tr);
     }
     if (!p.exams.length && !p.conflicts.length) {
       const tr = el("tr"), td = el("td", "meta", "Nincs mentett vizsgálat.");
-      td.colSpan = 4; tr.append(td); tb.append(tr);
+      td.colSpan = 5; tr.append(td); tb.append(tr);
     }
     wrap.append(table);
     if (p.broken.length) wrap.append(el("div", "sb-warn", "Nem olvasható fájl: " + p.broken.join(", ")));
     const pacts = el("div", "sb-pacts");
     pacts.append(button("Új vizsgálat", "primary", () => newExam(p)));
+    const pexcl = exclusion(p, null);
+    if (pexcl) wrap.insertBefore(el("div", "sb-warn", exclText(pexcl) +
+      (p.info.excluded_by ? ` (${p.info.excluded_by}, ${shownTime(p.info.excluded_at)})` : "")), table);
+    pacts.append(button(pexcl ? "Kizárás visszavonása" : "Beteg kizárása", "",
+                        async () => { if (await askPatientExclusion(p)) drawList(); },
+                        "A beteg minden vizsgálata kimarad az exportból és a postprocessing számlálásából"));
     wrap.append(pacts);
     return wrap;
   }
@@ -1063,6 +1131,7 @@
       el("br"), `Fájl: ${exam.file}`);
     const parts = [tabs, info];
     if (exam.study_note) parts.push(el("div", "hist-h", "Vizsgálati megjegyzés"), el("div", "hist-note", exam.study_note));
+    if (exam.excluded) parts.push(el("div", "sb-warn", "Kizárva" + (exam.excluded_reason ? ": " + exam.excluded_reason : "")));
     if (p.conflicts.includes(exam)) parts.push(el("div", "sb-warn",
       "Ez egy OneDrive ütközési másolat: két gép egyszerre mentette ugyanazt a vizsgálatot. Hasonlítsd össze a másik változattal."));
     // the values next to the ones being typed now (same patient)
@@ -1106,6 +1175,160 @@
     body.replaceChildren(...parts);
   }
 
+  /* ---------------- Postprocessing: done or not, per exam (2026-11-30) ---------------- */
+  // Worked out from the boxes: a field counts as done when it has a value. Which fields must be filled for an exam
+  // to count as complete is ticked by the user (remembered on this computer; e.g. LASct left out for AF patients,
+  // 3D volumes only when 3D was recorded). A part with no field ticked does not count.
+  const PP_PARTS = [
+    { id: "lv_vol", label: "LV volumenek", keys: ["edv", "esv", "lv3d_edv", "lv3d_esv"] },
+    { id: "lv_strain", label: "LV strain", keys: ["gls"] },
+    { id: "la_strain", label: "LA strain", keys: ["lares", "la_cd", "la_ct"] },
+    { id: "rv_strain", label: "RV strain", keys: ["rv_fwls", "rv_sls", "rv_gls"] },
+  ];
+  const PP_DEFAULT = ["edv", "esv", "gls", "lares", "la_cd", "la_ct", "rv_fwls", "rv_sls", "rv_gls"];
+  const PP_PREF = "panca-pp";
+  function ppRequired() {
+    try { const r = JSON.parse(localStorage.getItem(PP_PREF) || "null"); if (r && Array.isArray(r.req)) return new Set(r.req); }
+    catch (e) {}
+    return new Set(PP_DEFAULT);
+  }
+  function savePpRequired(req) { try { localStorage.setItem(PP_PREF, JSON.stringify({ req: [...req] })); } catch (e) {} }
+  const PP_LABEL = { lv3d_edv: "3D EDV", lv3d_esv: "3D ESV", lares: "LASr", la_cd: "LAScd", la_ct: "LASct",
+                     rv_fwls: "RV FWLS", rv_sls: "RV septal strain", rv_gls: "RV GLS", gls: "GLS", edv: "EDV", esv: "ESV" };
+  // { parts: [{ part, need: [keys], missing: [keys] }] (parts with something ticked), complete, missing: [labels] }
+  function ppStatus(e, req = ppRequired()) {
+    const v = studyValues(e);
+    const parts = [];
+    for (const part of PP_PARTS) {
+      const need = part.keys.filter((k) => req.has(k));
+      if (!need.length) continue;
+      parts.push({ part, need, missing: need.filter((k) => !(v[k] && String(v[k]).trim())) });
+    }
+    const missing = parts.flatMap((x) => x.missing.map((k) => PP_LABEL[k] || k));
+    return { parts, complete: parts.length > 0 && !missing.length, missing };
+  }
+  // Kizárva: the whole patient (patient.json) or one exam (its file). null when not excluded
+  function exclusion(p, e) {
+    if (p && p.info && p.info.excluded) return { who: "patient", reason: p.info.excluded_reason || "" };
+    if (e && e.excluded) return { who: "exam", reason: e.excluded_reason || "" };
+    return null;
+  }
+  const exclText = (x) => (x.who === "patient" ? "Beteg kizárva" : "Kizárva") + (x.reason ? ": " + x.reason : "");
+  // the badges on the patient row: coloured by post-processing (switch on the browser), or just "saved" (off)
+  const PP_COLORS = "panca-pp-colors";
+  const ppColorsOn = () => { try { return localStorage.getItem(PP_COLORS) === "1"; } catch (e) { return false; } };
+  function ppChips(e, req, excl) {                 // the indicator: ✓ Kész / Hiányos, then one chip per part
+    if (excl) { const c = el("span", "pp-chip excl", excl.who === "patient" ? "Beteg kizárva" : "Kizárva");
+                c.title = exclText(excl); const b = el("span", "pp"); b.append(c); return b; }
+    const s = ppStatus(e, req), box = el("span", "pp");
+    if (!s.parts.length) { box.append(el("span", "meta", "—")); return box; }
+    const head = el("span", "pp-chip " + (s.complete ? "ok" : "miss"), s.complete ? "✓ Kész" : "Hiányos");
+    head.title = s.complete ? "A postprocessing kész" : "Hiányzik: " + s.missing.join(", ");
+    box.append(head);
+    for (const x of s.parts) {
+      const state = !x.missing.length ? "ok" : x.missing.length < x.need.length ? "part" : "none";
+      const c = el("span", "pp-chip " + state, x.part.label);
+      c.title = x.part.label + ": " + (state === "ok" ? "kész" : "hiányzik " + x.missing.map((k) => PP_LABEL[k] || k).join(", "));
+      box.append(c);
+    }
+    return box;
+  }
+  // the tick boxes for "what counts as complete": a row per part (the part's own tick = all its fields), its fields
+  function ppEditor(req, onChange) {
+    const wrap = el("div", "pp-def");
+    for (const part of PP_PARTS) {
+      const row = el("div", "pp-row"), fields = el("div", "pp-fields");
+      const pl = el("label", "ex-check pp-part"), pi = el("input");
+      pi.type = "checkbox"; pl.append(pi, el("span", "", part.label));
+      const boxes = part.keys.map((k) => {
+        const l = el("label", "ex-check"), i = el("input");
+        i.type = "checkbox"; i.checked = req.has(k);
+        l.append(i, el("span", "", PP_LABEL[k] || k));
+        i.addEventListener("change", () => { if (i.checked) req.add(k); else req.delete(k); sync(); onChange(); });
+        fields.append(l);
+        return i;
+      });
+      const sync = () => {
+        const n = boxes.filter((i) => i.checked).length;
+        pi.checked = n === boxes.length; pi.indeterminate = n > 0 && n < boxes.length;
+      };
+      pi.addEventListener("change", () => {
+        boxes.forEach((i, j) => { i.checked = pi.checked; if (pi.checked) req.add(part.keys[j]); else req.delete(part.keys[j]); });
+        sync(); onChange();
+      });
+      sync();
+      row.append(pl, fields);
+      wrap.append(row);
+    }
+    return wrap;
+  }
+  // its own window (from the patient browser): what counts as complete
+  function askPpDef() {
+    return new Promise((resolve) => {
+      const card = $("dlg-card"), req = ppRequired();
+      const all = (cache.patients || []).flatMap((p) => p.exams.filter((e) => !exclusion(p, e)));
+      const count = el("div", "hint");
+      const recount = () => { count.textContent = all.length ? `Ezzel ${all.filter((e) => ppStatus(e, req).complete).length} / ${all.length} vizsgálat kész.` : ""; };
+      card.classList.add("wide");
+      card.replaceChildren(el("div", "dlg-title", "Postprocessing: mi számít késznek?"),
+        el("div", "dlg-sub", "Egy vizsgálat akkor kész, ha minden bejelölt mező ki van töltve. Ezen a gépen megjegyzi; " +
+                             "az exportálásnál is ez számít."),
+        ppEditor(req, recount), count);
+      const ok = el("button", "primary", "Mentés"), cancel = el("button", "", "Mégse");
+      const row = el("div", "dlg-buttons"); row.append(cancel, ok);
+      card.append(row);
+      cancel.addEventListener("click", () => closeDlg(false));
+      ok.addEventListener("click", () => { savePpRequired(req); closeDlg(true); });
+      dlgAnswer = (answer) => { card.classList.remove("wide"); resolve(answer === true); };
+      recount(); openDlg(); ok.focus();
+    });
+  }
+
+  // the whole patient out of the study (or back in): patient.json, read again just before writing
+  async function askPatientExclusion(p) {
+    if (!(await ensureRepo())) return false;
+    const on = !!(p.info && p.info.excluded);
+    let reason = "";
+    if (on) {
+      const c = await askChoice("Kizárás visszavonása", `${p.name || tajShown(p.taj)}: a beteg vizsgálatai újra bekerülnek az ` +
+        "exportba és a postprocessing számlálásába.", [["cancel", "Mégse"], ["undo", "Visszavonás", "primary"]]);
+      if (c !== "undo") return false;
+    } else {
+      reason = await new Promise((resolve) => {
+        const card = $("dlg-card");
+        card.replaceChildren(el("div", "dlg-title", "Beteg kizárása"),
+          el("div", "dlg-sub", `${p.name || tajShown(p.taj)}: minden vizsgálata kimarad az exportból és a postprocessing ` +
+                               "számlálásából. A vizsgálatok megmaradnak, a kizárás visszavonható."));
+        const form = el("form"), input = el("input");
+        input.type = "text"; input.autocomplete = "off"; input.placeholder = "Pl. visszalépett a vizsgálatból";
+        const ok = el("button", "primary", "Kizárás"), cancel = el("button", "", "Mégse");
+        ok.type = "submit"; cancel.type = "button";
+        const row = el("div", "dlg-buttons"); row.append(cancel, ok);
+        form.append(el("label", "", "A kizárás oka"), input, row);
+        card.appendChild(form);
+        cancel.addEventListener("click", () => closeDlg(null));
+        form.addEventListener("submit", (e) => { e.preventDefault(); closeDlg(input.value.trim()); });
+        dlgAnswer = (answer) => resolve(answer);
+        openDlg(); input.focus();
+      });
+      if (reason === null || reason === undefined) return false;
+    }
+    try {
+      const dir = await patientDir(p.taj);
+      if (!dir) throw new Error("a beteg mappája nem található");
+      const r = await readJSON(dir, "patient.json");
+      const info = (r && r.data) || { ...(p.info || {}), taj: p.taj, name: p.name };
+      const nowIso = new Date().toISOString();
+      if (on) { delete info.excluded; delete info.excluded_reason; delete info.excluded_at; delete info.excluded_by; }
+      else Object.assign(info, { excluded: true, excluded_reason: reason, excluded_at: nowIso, excluded_by: pcName() });
+      Object.assign(info, { updated_at: nowIso, updated_by: pcName() });
+      await writeJSON(dir, "patient.json", info);
+      updateCache(await scanPatient(p.taj));
+    } catch (e) { alert("Nem sikerült menteni: " + e.message); return false; }
+    toast(on ? "Kizárás visszavonva" : "Beteg kizárva");
+    return true;
+  }
+
   /* ---------------- Export: one row per exam, for Excel ---------------- */
   // First a window with tick boxes: which visits (rows) and which data (columns) go into the table. TAJ, name, visit
   // and exam date are always in it. The choice is remembered on this computer (what was left out), so a field that
@@ -1140,10 +1363,15 @@
     const FIXED = [["TAJ", (p) => tajShown(p.taj)], ["Név", (p, e) => (e.patient && e.patient.name) || p.name],
                    ["Vizit", (p, e) => visitLabel(e.visit)], ["Vizsgálat dátuma", (p, e) => e.exam_date || ""]];
     const ADMIN = "A vizsgálat adatai", TEXTS = "Szövegek";
+    let ppReq = ppRequired();                      // what counts as complete: may be changed in the window
+    const ppText = (e) => { const s = ppStatus(e, ppReq);
+      return !s.parts.length ? "" : s.complete ? "kész" : "hiányzik: " + s.missing.join(", "); };
     const cols = [
       ["Utolsó mentés", (p, e) => shownTime(e.updated_at)], ["Mentette", (p, e) => e.updated_by || ""],
       ["Revízió", (p, e) => String(e.revision || "")], ["Fájl", (p, e) => e.file],
       ["Megjegyzés", (p, e, note) => note], ["Vizsgálati megjegyzés", (p, e) => e.study_note || ""],
+      ["Postprocessing", (p, e) => (exclusion(p, e) ? "" : ppText(e))],
+      ["Kizárva", (p, e) => { const x = exclusion(p, e); return x ? exclText(x) : ""; }],
     ].map(([h, get]) => ({ id: "m:" + h, group: ADMIN, name: h, header: h, get }));
     for (const k of keys) {
       const f = meta.byKey[k];
@@ -1156,8 +1384,9 @@
 
     const choice = await askExportChoice(exams, cols);
     if (!choice) return;
+    ppReq = choice.ppReq;
     const chosen = cols.filter((c) => choice.cols.has(c.id));
-    const rows = exams.filter(([, e]) => choice.visits.has(e.visit || ""));
+    const rows = exams.filter(([p, e]) => choice.visits.has(e.visit || "") && rowPasses(p, e, choice));
     const header = [...FIXED.map(([h]) => h), ...chosen.map((c) => c.header)];
     const lines = [header];
     rows.sort((a, b) => (a[0].name || "").localeCompare(b[0].name || "", "hu") || (a[1].exam_date || "").localeCompare(b[1].exam_date || ""));
@@ -1174,12 +1403,22 @@
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     toast(`Exportálva: ${rows.length} vizsgálat, ${new Set(rows.map(([p]) => p.taj)).size} beteg, ${chosen.length + FIXED.length} oszlop`);
+    drawList();                                    // "what counts as complete" may have changed in the window
   }
-  // resolves { visits: Set of visit ids, cols: Set of column ids }, or null on Mégse
+  // ppMode: "all" | "complete" (only the exams whose post-processing is done) | "missing" (only the unfinished ones)
+  function ppPasses(e, mode, req) {
+    if (mode !== "complete" && mode !== "missing") return true;
+    return ppStatus(e, req).complete === (mode === "complete");
+  }
+  // an exam goes into the table: Kizárva only when asked for (then whatever its post-processing); else by ppMode
+  const rowPasses = (p, e, c) => exclusion(p, e) ? c.withExcluded : ppPasses(e, c.ppMode, c.ppReq);
+  // resolves { visits: Set of visit ids, cols: Set of column ids, ppMode, ppReq, withExcluded }, or null on Mégse
   function askExportChoice(exams, cols) {
     let pref = {};
     try { pref = JSON.parse(localStorage.getItem(EXPORT_PREF) || "{}") || {}; } catch (e) { pref = {}; }
     const offVisits = new Set(pref.offVisits || []), offCols = new Set(pref.offCols || []);
+    const ppReq = ppRequired();
+    let ppMode = ["all", "complete", "missing"].includes(pref.ppMode) ? pref.ppMode : "all";
     const check = (on, text, extra) => {
       const l = el("label", "ex-check"), i = el("input");
       i.type = "checkbox"; i.checked = on;
@@ -1203,7 +1442,41 @@
       for (const id of visitIds) {
         const [l, i] = check(!offVisits.has(id), visitLabel(id) || "(nincs vizit)", String(visitCount[id]));
         i.dataset.id = id; visitBoxes.push(i); vrow.append(l);
+        i.addEventListener("change", () => recount());
       }
+
+      // post-processing: all exams, only the complete ones, or only the unfinished ones; and what counts as complete
+      const pprow = el("div", "ex-visits");
+      for (const [mode, text] of [["all", "Minden vizsgálat"], ["complete", "Csak a kész"], ["missing", "Csak a hiányos"]]) {
+        const l = el("label", "ex-check"), i = el("input");
+        i.type = "radio"; i.name = "ex-pp"; i.checked = ppMode === mode;
+        i.addEventListener("change", () => { if (i.checked) { ppMode = mode; recount(); } });
+        l.append(i, el("span", "", text));
+        pprow.append(l);
+      }
+      const ppdef = ppEditor(ppReq, () => recount());
+      ppdef.classList.add("hidden");
+      const ppfold = button("Mi számít késznek?", "link ex-fold", () => {
+        ppfold.classList.toggle("open", ppdef.classList.toggle("hidden") === false);
+      });
+      pprow.append(ppfold);
+      const nExcl = exams.filter(([p, e]) => exclusion(p, e)).length;
+      const exl = el("label", "ex-check"), exi = el("input");
+      exi.type = "checkbox"; exi.checked = false;
+      exl.append(exi, el("span", "", "Kizártak is"), el("span", "ex-count", String(nExcl)));
+      exi.addEventListener("change", () => recount());
+      const exrow = el("div", "ex-visits"); exrow.append(exl);
+      const rowCount = el("div", "hint");
+      const recount = () => {
+        const visits = new Set(visitBoxes.filter((i) => i.checked).map((i) => i.dataset.id));
+        const inVisits = exams.filter(([, e]) => visits.has(e.visit || ""));
+        const counted = inVisits.filter(([p, e]) => !exclusion(p, e));
+        const done = counted.filter(([, e]) => ppStatus(e, ppReq).complete).length;
+        const n = inVisits.filter(([p, e]) => rowPasses(p, e, { ppMode, ppReq, withExcluded: exi.checked })).length;
+        rowCount.textContent = `Postprocessing kész: ${done} / ${counted.length}` +
+          (inVisits.length > counted.length ? ` (kizárva: ${inVisits.length - counted.length})` : "") +
+          ` · a táblázatba kerül: ${n} vizsgálat`;
+      };
 
       // data: which columns, grouped as on the form
       const groups = [];
@@ -1248,18 +1521,24 @@
       const err = el("div", "dlg-error");
       const ok = el("button", "primary", "Exportálás"), cancel = el("button", "", "Mégse");
       const row = el("div", "dlg-buttons ex-foot"); row.append(cancel, ok);
-      card.append(el("div", "ex-h", "Vizitek (sorok)"), vrow, dhead, glist, err, row);
+      card.append(el("div", "ex-h", "Vizitek (sorok)"), vrow, el("div", "ex-h", "Postprocessing (sorok)"), pprow, ppdef, nExcl ? exrow : "", rowCount,
+                  dhead, glist, err, row);
+      recount();
 
       cancel.addEventListener("click", () => closeDlg(null));
       ok.addEventListener("click", () => {
         const visits = new Set(visitBoxes.filter((i) => i.checked).map((i) => i.dataset.id));
         if (!visits.size) { err.textContent = "Jelölj be legalább egy vizitet."; return; }
+        if (!exams.some(([p, e]) => visits.has(e.visit || "") && rowPasses(p, e, { ppMode, ppReq, withExcluded: exi.checked }))) {
+          err.textContent = "Ezzel a beállítással egy vizsgálat sem kerülne a táblázatba."; return;
+        }
         const picked = new Set(colBoxes.filter((i) => i.checked).map((i) => i.dataset.id));
         // remembered: what was left out (columns not in this export keep their earlier state)
         for (const i of visitBoxes) { if (i.checked) offVisits.delete(i.dataset.id); else offVisits.add(i.dataset.id); }
         for (const i of colBoxes) { if (i.checked) offCols.delete(i.dataset.id); else offCols.add(i.dataset.id); }
-        try { localStorage.setItem(EXPORT_PREF, JSON.stringify({ offVisits: [...offVisits], offCols: [...offCols] })); } catch (e) {}
-        closeDlg({ visits, cols: picked });
+        try { localStorage.setItem(EXPORT_PREF, JSON.stringify({ offVisits: [...offVisits], offCols: [...offCols], ppMode })); } catch (e) {}
+        savePpRequired(ppReq);                     // the same "complete" as the patient browser's indicator
+        closeDlg({ visits, cols: picked, ppMode, ppReq, withExcluded: exi.checked });
       });
       dlgAnswer = (answer) => { card.classList.remove("wide"); resolve(answer && answer.visits ? answer : null); };
       openDlg(); ok.focus();
