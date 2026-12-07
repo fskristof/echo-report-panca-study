@@ -33,6 +33,8 @@ place picker and no "Hol dolgozol ma?" question. Elbocsátás has no fixed day, 
 ## Daily use
 
 - **Új beteg**: name, TAJ (checked), visit (Baseline / Elbocsátás / 1 hónap / 1 év / Egyéb), exam date → empty form.
+- **Vizsgálat dátuma** (patient list): two days (either may stay empty) or **Ma / 7 nap / Ez a hónap** → only the
+  patients with an exam in that period, with a count; in an opened patient the exams outside it are greyed.
 - Click a patient → their exams. **Új vizsgálat** suggests the next missing visit and shows the expected date
   (from the baseline). **Megnyitás** = edit, **Előzmény** = view only.
 - While editing, the clock button in the header (**Előzmény**) shows the patient's earlier exams next to the

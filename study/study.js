@@ -783,7 +783,7 @@
 
   /* ---------------- The patient browser on the home page ---------------- */
   let histValuesOpen = false;                       // Előzmény: the "Mért értékek" fold, closed by default
-  const browser = { open: new Set(), closed: new Set(), query: "", ppFilter: "all", timer: null,   // closed: closed by hand during a search
+  const browser = { open: new Set(), closed: new Set(), query: "", ppFilter: "all", dateFrom: "", dateTo: "", timer: null,   // closed: closed by hand during a search
                     scanGen: 0, scanning: false };                                  // the folder read now running
   function ensureBrowser() {
     if ($("study-card")) return;
@@ -955,9 +955,33 @@
     }
     ppline.append(sw, legend, seg, button("Mi számít késznek?", "link", async () => { if (await askPpDef()) drawList(); },
                                      "Melyik mezőknek kell kitöltve lenniük (LV volumenek és strain, LA strain, RV strain)"));
+    // the exam-date filter: patients with at least one exam between the two days (either end may be left empty)
+    const dline = el("div", "sb-folder sb-dateline");
+    const from = el("input"), to = el("input");
+    for (const [i, v, lab] of [[from, browser.dateFrom, "Vizsgálat dátuma ettől"], [to, browser.dateTo, "Vizsgálat dátuma eddig"]]) {
+      i.type = "date"; i.value = v; i.max = "2099-12-31"; i.setAttribute("aria-label", lab);
+    }
+    const dseg = el("span", "pp-seg");
+    const setRange = (a, b) => {
+      browser.dateFrom = from.value = a; browser.dateTo = to.value = b;
+      clear.classList.toggle("hidden", !a && !b);
+      dseg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.a === a && x.dataset.b === b));
+      drawList();
+    };
+    const today = localDate(), now = new Date();
+    for (const [text, a, b, tip] of [["Ma", today, today, "A mai vizsgálatok"],
+                                     ["7 nap", addDate(today, [0, 0, -6]), today, "Az elmúlt 7 nap (a mai nappal)"],
+                                     ["Ez a hónap", localDate(new Date(now.getFullYear(), now.getMonth(), 1)), today, "Ebben a hónapban"]]) {
+      const b2 = button(text, browser.dateFrom === a && browser.dateTo === b ? "on" : "", () => setRange(a, b), tip);
+      b2.dataset.a = a; b2.dataset.b = b;
+      dseg.append(b2);
+    }
+    const clear = button("Dátumszűrő törlése", "link" + (browser.dateFrom || browser.dateTo ? "" : " hidden"), () => setRange("", ""));
+    [from, to].forEach((i) => i.addEventListener("change", () => setRange(from.value, to.value)));
+    dline.append(el("span", "", "Vizsgálat dátuma:"), from, "–", to, dseg, clear);
     const list = el("div");
     list.id = "sb-list";
-    card.replaceChildren(head, folder, ppline, list);
+    card.replaceChildren(head, folder, ppline, dline, list);
     if (loading) list.append(el("div", "sb-empty", "Betöltés…"));
     else drawList();
     drawProfile();
@@ -967,7 +991,9 @@
     if (!list) return;
     const q = plain(browser.query.trim()), qd = browser.query.replace(/\D/g, "");
     const req = ppRequired();
+    const dated = !!(browser.dateFrom || browser.dateTo);
     const rows = (cache.patients || []).filter((p) => {
+      if (dated && !p.exams.some(inDateRange)) return false;
       if (browser.ppFilter !== "all") {
         const counted = p.exams.filter((e) => !exclusion(p, e));
         const done = counted.filter((e) => ppStatus(e, req).complete).length;
@@ -985,10 +1011,25 @@
     if (!rows.length) {
       list.append(el("div", "sb-empty", !(cache.patients || []).length ? "Még nincs beteg a mappában. Új beteg: fent."
         : browser.ppFilter === "complete" ? "Nincs olyan beteg, akinek minden vizsgálata kész."
+        : dated ? "Nincs vizsgálat a megadott időszakban."
         : browser.ppFilter === "missing" ? "Nincs hiányos vizsgálat." : "Nincs találat."));
       return;
     }
+    if (dated) {
+      const n = rows.reduce((s, p) => s + p.exams.filter(inDateRange).length, 0);
+      list.append(el("div", "sb-count", `${rows.length} beteg, ${n} vizsgálat ` +
+        (browser.dateFrom === browser.dateTo ? `ezen a napon: ${shownDay(browser.dateFrom)}`
+          : `${browser.dateFrom ? shownDay(browser.dateFrom) : "…"} – ${browser.dateTo ? shownDay(browser.dateTo) : "…"}`)));
+    }
     for (const p of rows) list.append(patientRow(p, !!q && rows.length <= 3));
+  }
+  // an exam inside the date filter (no filter: every exam). A reversed range (from after to) is read the other way round.
+  function inDateRange(e) {
+    let a = browser.dateFrom, b = browser.dateTo;
+    if (a && b && a > b) [a, b] = [b, a];
+    const d = e.exam_date || "";
+    if (!a && !b) return true;
+    return !!d && (!a || d >= a) && (!b || d <= b);
   }
   function patientRow(p, autoOpen) {
     const box = el("div", "sb-patient" + (browser.open.has(p.taj) || (autoOpen && !browser.closed.has(p.taj)) ? " open" : ""));
@@ -1043,7 +1084,7 @@
     table.append(thead, tb);
     const req = ppRequired();
     for (const e of [...p.exams].reverse()) {
-      const tr = el("tr");
+      const tr = el("tr", inDateRange(e) ? "" : "out-range");   // outside the date filter: greyed, still there
       const lock = activeLock(p, e.file);
       const saved = el("td");
       saved.append(shownTime(e.updated_at), el("div", "meta", (e.updated_by || "") + (lock ? ` · most szerkeszti: ${lock.pc}` : "")));
