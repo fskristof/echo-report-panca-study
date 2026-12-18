@@ -59,6 +59,10 @@ place picker and no "Hol dolgozol ma?" question. Elbocsátás has no fixed day, 
   postprocessing szerint" colours the visit badges (green done, orange unfinished, red struck through excluded) and hides the visits that
   have not happened yet. "Mutat: Mind / Kész / Hiányos" shows only the patients whose exams are all done, or who
   have an unfinished one (excluded exams not counted).
+- **Nem mérhető**: ticks under the Vizsgálati megjegyzés (LV strain, LA strain, RV strain) for a part that could not
+  be measured (e.g. poor tracking). Saved with the exam (`not_measurable`), the part counts as done in the
+  post-processing (its chip says "n.m."), shown in Előzmény and as a "Nem mérhető" column in the export. The boxes
+  stay empty: no "-" is needed (a lone "-" in a strain box is dropped when the exam is opened).
 - **RV strain**: the study measures RV FWLS and RV GLS. The RV septal strain box is hidden on the form unless an
   exam has a number in it (it was taken for the GLS; the 31 exams saved that way were moved to RV GLS on 2026-12-18).
 - **Kizárva**: an exam (tick + reason under the Vizsgálati megjegyzés, saved with the exam) or a whole patient

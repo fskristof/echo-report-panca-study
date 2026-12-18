@@ -162,6 +162,13 @@ html.study #place, html.study select.place-sync, html.study #place-ask { display
   border-radius: 8px; background: var(--card, #fff); color: var(--text); box-shadow: inset 0 0 0 1px var(--sep); }
 .study-excl input[type="text"]:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
 .study-note-box.excluded { background: var(--red-tint); }
+/* Nem mérhető (2026-12-18): one row of ticks under the Vizsgálati megjegyzés, in the box's green */
+.study-nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: .8125rem; }
+.study-nm .nm-head { font-weight: 700; color: var(--study); }
+.study-note-box .study-nm label.ex-check { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer;
+  font-size: .8125rem; font-weight: 600; color: var(--text); letter-spacing: 0; }
+.study-nm label.ex-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--study); }
+.study-nm .excl-sub { font-weight: 500; color: var(--muted); }
 .study-note-box.excluded .study-excl label.ex-check { color: var(--red); }
 
 /* ---------- Előzmény (side panel) ---------- */

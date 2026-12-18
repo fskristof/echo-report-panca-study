@@ -273,11 +273,11 @@
   /* ---------------- The exam that is open now ---------------- */
   // taj/file: where it is saved (file null = not saved yet); revision: the file's revision when opened / last saved
   const cur = { taj: "", file: null, revision: 0, visit: "", date: localDate(), created_at: "", created_by: "",
-                updated_at: "", updated_by: "", lock: null, note: "", excluded: false, exclReason: "" };
+                updated_at: "", updated_by: "", lock: null, note: "", excluded: false, exclReason: "", notMeas: [] };
   function resetCur() {
     releaseLock();
     Object.assign(cur, { taj: "", file: null, revision: 0, visit: "", date: localDate(), created_at: "", created_by: "",
-                         updated_at: "", updated_by: "", lock: null, note: "", excluded: false, exclReason: "" });
+                         updated_at: "", updated_by: "", lock: null, note: "", excluded: false, exclReason: "", notMeas: [] });
   }
   async function writeLock(taj, file) {
     try {
@@ -310,7 +310,7 @@
 
   // the visit and date count as changes too
   const pageSnapshot = snapshot;
-  snapshot = function () { return pageSnapshot() + "|" + cur.visit + "|" + cur.date + "|" + cur.note + "|" + cur.excluded + "|" + cur.exclReason; };
+  snapshot = function () { return pageSnapshot() + "|" + cur.visit + "|" + cur.date + "|" + cur.note + "|" + cur.excluded + "|" + cur.exclReason + "|" + cur.notMeas.join(","); };
 
   const pageRefreshSave = refreshSaveButton;
   refreshSaveButton = function () {
@@ -413,7 +413,22 @@
     exi.addEventListener("change", () => { cur.excluded = exi.checked; show(); refreshSaveButton(); if (exi.checked) why.focus(); });
     why.addEventListener("input", () => { cur.exclReason = why.value; refreshSaveButton(); });
     ex.append(exl, why);
-    box.append(lab, ta, ex);
+    // Nem mérhető (2026-12-18): a strain part that could not be measured (e.g. poor tracking) counts as done in the
+    // post-processing; its boxes stay empty (no "-" needed: a lone "-" is dropped when the exam is opened)
+    const nm = el("div", "study-nm");
+    nm.append(el("span", "nm-head", "Nem mérhető:"));
+    for (const id of NM_PARTS) {
+      const l = el("label", "ex-check"), i = el("input");
+      i.type = "checkbox"; i.name = "echo-study-nm-" + id; i.checked = cur.notMeas.includes(id);
+      i.addEventListener("change", () => {
+        cur.notMeas = NM_PARTS.filter((k) => k === id ? i.checked : cur.notMeas.includes(k));
+        refreshSaveButton();
+      });
+      l.append(i, el("span", "", PP_PARTS.find((x) => x.id === id).label));
+      nm.append(l);
+    }
+    nm.append(el("span", "excl-sub", "· a postprocessingban késznek számít"));
+    box.append(lab, ta, nm, ex);
     card.append(box);
     show();
     setTimeout(fit);
@@ -676,6 +691,7 @@
       study_note: cur.note.trim(),                 // Vizsgálati megjegyzés: never in the report
       excluded: cur.excluded,                      // Kizárva: left out of the export and the post-processing count
       excluded_reason: cur.excluded ? cur.exclReason.trim() : "",
+      not_measurable: cur.notMeas,                 // Nem mérhető: strain parts that could not be measured (done in pp)
       report_text: $("report").textContent,
       revision: (baseRevision || 0) + 1,
       created_at: created.at || nowIso, created_by: created.by || pcName(),
@@ -764,7 +780,8 @@
     Object.assign(cur, { taj, file, revision: exam.revision || 0, visit: exam.visit || "", date: exam.exam_date || localDate(),
                          created_at: exam.created_at || "", created_by: exam.created_by || "",
                          updated_at: exam.updated_at || "", updated_by: exam.updated_by || "",
-                         note: exam.study_note || "", excluded: !!exam.excluded, exclReason: exam.excluded_reason || "" });
+                         note: exam.study_note || "", excluded: !!exam.excluded, exclReason: exam.excluded_reason || "",
+                         notMeas: notMeasurable(exam) });
     updateCache(p);
     showResult({ form: out, report: out.report, transcript: "", full_transcript: "", pauses: [], timing: {}, manual: true });
     restoreValves(exam.values || {});
@@ -1184,6 +1201,7 @@
     const parts = [tabs, info];
     if (exam.study_note) parts.push(el("div", "hist-h", "Vizsgálati megjegyzés"), el("div", "hist-note", exam.study_note));
     if (exam.excluded) parts.push(el("div", "sb-warn", "Kizárva" + (exam.excluded_reason ? ": " + exam.excluded_reason : "")));
+    if (notMeasurable(exam).length) parts.push(el("div", "hist-note", "Nem mérhető: " + nmText(exam)));
     if (p.conflicts.includes(exam)) parts.push(el("div", "sb-warn",
       "Ez egy OneDrive ütközési másolat: két gép egyszerre mentette ugyanazt a vizsgálatot. Hasonlítsd össze a másik változattal."));
     // the values next to the ones being typed now (same patient)
@@ -1240,6 +1258,10 @@
     { id: "rv_strain", label: "RV strain", keys: ["rv_fwls", "rv_gls"] },
   ];
   const PP_DEFAULT = ["edv", "esv", "gls", "lares", "la_cd", "la_ct", "rv_fwls", "rv_gls"];
+  // the parts that can be ticked "Nem mérhető" in the green box (2026-12-18); a ticked part counts as done
+  const NM_PARTS = ["lv_strain", "la_strain", "rv_strain"];
+  const notMeasurable = (e) => (Array.isArray(e && e.not_measurable) ? NM_PARTS.filter((k) => e.not_measurable.includes(k)) : []);
+  const nmText = (e) => notMeasurable(e).map((id) => PP_PARTS.find((x) => x.id === id).label).join(", ");
   const PP_PREF = "panca-pp";
   function ppRequired() {
     try { const r = JSON.parse(localStorage.getItem(PP_PREF) || "null"); if (r && Array.isArray(r.req)) return new Set(r.req); }
@@ -1251,11 +1273,12 @@
                      rv_fwls: "RV FWLS", rv_sls: "RV septal strain", rv_gls: "RV GLS", gls: "GLS", edv: "EDV", esv: "ESV" };
   // { parts: [{ part, need: [keys], missing: [keys] }] (parts with something ticked), complete, missing: [labels] }
   function ppStatus(e, req = ppRequired()) {
-    const v = studyValues(e);
+    const v = studyValues(e), nm = notMeasurable(e);
     const parts = [];
     for (const part of PP_PARTS) {
       const need = part.keys.filter((k) => req.has(k));
       if (!need.length) continue;
+      if (nm.includes(part.id)) { parts.push({ part, need, missing: [], nm: true }); continue; }   // Nem mérhető: done
       parts.push({ part, need, missing: need.filter((k) => !(v[k] && String(v[k]).trim())) });
     }
     const missing = parts.flatMap((x) => x.missing.map((k) => PP_LABEL[k] || k));
@@ -1281,8 +1304,9 @@
     box.append(head);
     for (const x of s.parts) {
       const state = !x.missing.length ? "ok" : x.missing.length < x.need.length ? "part" : "none";
-      const c = el("span", "pp-chip " + state, x.part.label);
-      c.title = x.part.label + ": " + (state === "ok" ? "kész" : "hiányzik " + x.missing.map((k) => PP_LABEL[k] || k).join(", "));
+      const c = el("span", "pp-chip " + state, x.part.label + (x.nm ? " · n.m." : ""));
+      c.title = x.part.label + ": " + (x.nm ? "nem mérhető" : state === "ok" ? "kész"
+                                       : "hiányzik " + x.missing.map((k) => PP_LABEL[k] || k).join(", "));
       box.append(c);
     }
     return box;
@@ -1426,6 +1450,7 @@
       ["Megjegyzés", (p, e, note) => note], ["Vizsgálati megjegyzés", (p, e) => e.study_note || ""],
       ["Postprocessing", (p, e) => (exclusion(p, e) ? "" : ppText(e))],
       ["Kizárva", (p, e) => { const x = exclusion(p, e); return x ? exclText(x) : ""; }],
+      ["Nem mérhető", (p, e) => nmText(e)],
     ].map(([h, get]) => ({ id: "m:" + h, group: ADMIN, name: h, header: h, get }));
     for (const k of keys) {
       const f = meta.byKey[k];

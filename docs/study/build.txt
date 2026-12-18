@@ -1,1 +1,1 @@
-echo-report 885b9d8, 2026-11-05; study 7b29bc649a
+echo-report 885b9d8, 2026-11-05; study d016a920b1
