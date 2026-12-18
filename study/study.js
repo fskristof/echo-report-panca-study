@@ -486,6 +486,17 @@
     }
   };
 
+  /* ---------------- RV septal strain box hidden (2026-12-18) ---------------- */
+  // The study measures RV GLS, not the RV septal strain: the septal box was taken for the GLS (the exams saved so far
+  // were moved to RV GLS on 2026-12-18). The box stays on the page (a value in it is still saved), but it is shown
+  // only when the exam has a number in it, so the GLS is not typed there again.
+  const showResultMain = showResult;
+  showResult = function (s) {
+    showResultMain(s);
+    const f = state.fields.rv_sls;
+    if (f && f.cell && !/\d/.test(f.input.value)) { f.cell.style.display = "none"; refit(); }
+  };
+
   /* ---------------- The header button: Előzmény ---------------- */
   function addHistoryButton() {
     if ($("study-history-btn")) return;
@@ -1224,9 +1235,11 @@
     { id: "lv_vol", label: "LV volumenek", keys: ["edv", "esv", "lv3d_edv", "lv3d_esv"] },
     { id: "lv_strain", label: "LV strain", keys: ["gls"] },
     { id: "la_strain", label: "LA strain", keys: ["lares", "la_cd", "la_ct"] },
-    { id: "rv_strain", label: "RV strain", keys: ["rv_fwls", "rv_sls", "rv_gls"] },
+    // no RV septal strain (2026-12-18): the study measures RV GLS; leaving it out of the keys also drops it from the
+    // tick lists every computer saved before
+    { id: "rv_strain", label: "RV strain", keys: ["rv_fwls", "rv_gls"] },
   ];
-  const PP_DEFAULT = ["edv", "esv", "gls", "lares", "la_cd", "la_ct", "rv_fwls", "rv_sls", "rv_gls"];
+  const PP_DEFAULT = ["edv", "esv", "gls", "lares", "la_cd", "la_ct", "rv_fwls", "rv_gls"];
   const PP_PREF = "panca-pp";
   function ppRequired() {
     try { const r = JSON.parse(localStorage.getItem(PP_PREF) || "null"); if (r && Array.isArray(r.req)) return new Set(r.req); }

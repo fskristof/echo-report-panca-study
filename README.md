@@ -53,12 +53,14 @@ place picker and no "Hol dolgozol ma?" question. Elbocsátás has no fixed day, 
   Rows can also be limited by post-processing: all exams, only the complete ones, or only the unfinished ones.
   Excluded exams stay out unless "Kizártak is" is ticked; "Postprocessing" and "Kizárva" columns say why.
 - **Postprocessing**: worked out from the boxes, per exam: LV volumenek (EDV, ESV, 3D EDV / ESV),
-  LV strain (GLS), LA strain (LASr, LAScd, LASct), RV strain (RV FWLS, RV septal strain, RV GLS). "Mi számít késznek?"
+  LV strain (GLS), LA strain (LASr, LAScd, LASct), RV strain (RV FWLS, RV GLS). "Mi számít késznek?"
   (patient list or the export window) ticks which fields must be filled (default: all but the 3D volumes; remembered
   on that computer). The patient's exam list shows ✓ Kész / Hiányos and each part; the switch "Vizit jelek:
   postprocessing szerint" colours the visit badges (green done, orange unfinished, red struck through excluded) and hides the visits that
   have not happened yet. "Mutat: Mind / Kész / Hiányos" shows only the patients whose exams are all done, or who
   have an unfinished one (excluded exams not counted).
+- **RV strain**: the study measures RV FWLS and RV GLS. The RV septal strain box is hidden on the form unless an
+  exam has a number in it (it was taken for the GLS; the 31 exams saved that way were moved to RV GLS on 2026-12-18).
 - **Kizárva**: an exam (tick + reason under the Vizsgálati megjegyzés, saved with the exam) or a whole patient
   ("Beteg kizárása" in the patient's list, stored in `patient.json`, can be undone). Excluded exams are left out of
   the export and of the post-processing count; nothing is deleted.
