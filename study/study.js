@@ -414,8 +414,10 @@
     why.addEventListener("input", () => { cur.exclReason = why.value; refreshSaveButton(); });
     ex.append(exl, why);
     // Nem mérhető (2026-12-18): a strain part that could not be measured (e.g. poor tracking) counts as done in the
-    // post-processing; its boxes stay empty (no "-" needed: a lone "-" is dropped when the exam is opened)
+    // post-processing; its boxes stay empty (no "-" needed: a lone "-" is dropped when the exam is opened).
+    // On the Kizárva line, at its right end (the user, 2026-12-18); the explanation is the tooltip
     const nm = el("div", "study-nm");
+    nm.title = "A bejelölt rész a postprocessingban késznek számít (pl. rossz tracking miatt nem mérhető)";
     nm.append(el("span", "nm-head", "Nem mérhető:"));
     for (const id of NM_PARTS) {
       const l = el("label", "ex-check"), i = el("input");
@@ -427,8 +429,8 @@
       l.append(i, el("span", "", PP_PARTS.find((x) => x.id === id).label));
       nm.append(l);
     }
-    nm.append(el("span", "excl-sub", "· a postprocessingban késznek számít"));
-    box.append(lab, ta, nm, ex);
+    ex.append(nm);
+    box.append(lab, ta, ex);
     card.append(box);
     show();
     setTimeout(fit);
